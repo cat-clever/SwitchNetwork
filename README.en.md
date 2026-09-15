@@ -24,6 +24,7 @@ Save a set of "IP / netmask / gateway / DNS / static routes" as a **profile**, h
 - **Profiles** — a profile holds a manual IP or DHCP, DNS servers, any number of static routes (destination network + next hop), and whether applying it should move that network service to the front of the service order.
 - **Automation** — applies the matching profile when an interface is plugged in or Wi-Fi joins a network (debounced, so link flapping doesn't cause repeated writes). Automatic apply only fires when the interface is connected.
 - **Hand back to the system** — applies no profile and returns the interface to macOS: static routes are removed first, then DHCP is restored (route next hops still live in the old subnet, so doing it in the other order blackholes traffic for a while), and DNS goes back to automatic.
+- **Routes** — shows the IPv4 routing table that is actually in effect right now, grouped into Default / Static / Interface Link / Local & Multicast, and lets you delete a single route, add a temporary one, or edit an existing one. System-supplied routes can be deleted too, but only after a confirmation that spells out the specific consequence. **Deletions can be undone**: a timed banner appears at the top, and a "Deleted This Session" list stays on the page so you can restore anything during this run (in memory only — it disappears when you quit).
 - **Network service priority** — manage macOS's "service order" directly; the system uses it to decide which link carries traffic.
 - **Trash** — deleted profiles go to the trash first and are kept for 30 days by default, and can be restored during that window. Expired or unwanted ones can be deleted permanently right away.
 - **iCloud sync** — profiles and the trash live in iCloud Drive and sync across your Macs; on a machine without iCloud the app falls back to a local folder automatically.
@@ -47,7 +48,7 @@ Save a set of "IP / netmask / gateway / DNS / static routes" as a **profile**, h
 
 ## Usage
 
-The main window has four sections: **Interfaces / Profiles / Automation / Settings**.
+The main window has five sections: **Interfaces / Profiles / Automation / Routes / Settings**.
 
 The fields in a profile:
 
@@ -60,6 +61,8 @@ The fields in a profile:
 | Move to front | Move this network service to the top of the service order when the profile is applied |
 
 Some operations need administrator rights. When they fail, the result of every step (success / notice / failure) is shown on the Interfaces page, and the full record is in the log.
+
+**Static routes in a profile** and **the Routes page** are two different things. Routes in a profile are applied and handed back along with the profile, and they live in the profile file. The Routes page works directly on the routing table that is currently in effect; routes added there are not written into any profile and are re-issued by the system from the interface after a reboot. Want a route to stick around? Put it in a profile. Want to change the current routing table just for now? Use the Routes page.
 
 ## Where Data Lives
 
@@ -135,6 +138,12 @@ Look at the result card for that operation on the Interfaces page: a write failu
 
 **After "don't use a profile" it went back to the old configuration**
 Automatic apply writes it back. Handing the interface back to the system turns off automatic apply for every profile on that interface; if your setup still needs it, just turn it back on.
+
+**I deleted a route on the Routes page and it came back by itself**
+If that network happens to be written into one of your profiles, applying the profile puts the route back. The Routes page tags such rows with "From profile". To get rid of it for good, edit that profile under Profiles.
+
+**A route I added on the Routes page is gone after a reboot**
+That is intentional: the Routes page changes the system's current routing state and does not persist anything. After a reboot the system re-issues routes from the interfaces, so temporary routes added by this app are simply gone. To keep one, put it in a profile.
 
 **I can't see my profiles in iCloud**
 First check that System Settings → Apple Account → iCloud → iCloud Drive is on. If it isn't, the app uses the local folder automatically — everything works the same, it just doesn't sync.
