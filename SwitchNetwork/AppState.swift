@@ -939,13 +939,15 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// 在期望顺序里上下移动一项。改动立刻落盘，不用等点「应用顺序」。
-    func moveServiceOrder(name: String, offset: Int) {
-        var names = desiredServiceOrder.map { $0.name }
-        guard let index = names.firstIndex(of: name) else { return }
-        let target = index + offset
-        guard target >= 0, target < names.count else { return }
-        names.swapAt(index, target)
+    /// 提交一份新的服务顺序（拖拽排序松手时调一次）。
+    ///
+    /// 只接受整份顺序、不接受「把 A 挪到 B 前面」这种增量：拖拽过程中界面要在本地
+    /// 实时重排，如果每经过一行就写一次 settings，settings 是 @Published，
+    /// 每次都会通知全部观察者重绘并同步写一次盘，几十次失效攒到松手时集中爆发，
+    /// 表现就是松手那一下明显卡顿。所以拖动期间只在视图里排，松手才走这里落一次盘。
+    func setServiceOrder(names: [String]) {
+        guard !names.isEmpty else { return }
+        guard names != settings.serviceOrder else { return }
         settings.serviceOrder = names
     }
 

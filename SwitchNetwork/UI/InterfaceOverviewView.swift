@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct InterfaceOverviewView: View {
@@ -242,14 +243,24 @@ struct InterfaceCard: View {
 struct ServiceOrderSection: View {
     @EnvironmentObject private var state: AppState
 
+    /// 正在被拖动的那一项。存名字不存下标：拖拽过程中列表一直在重排，
+    /// 下标每帧都在变，存下来的那个下一帧就过期了。
+    @State private var draggingName: String?
+    /// 拖动期间的顺序。只在视图里排，不写回 AppState——
+    /// 每经过一行就写一次的话，settings 是 @Published，几十次重绘和写盘会攒到松手时爆发。
+    /// 松手时一次性提交，然后清空，回到直接显示 AppState 的顺序。
+    @State private var draftOrder: [String]?
+    /// 拖拽收尾的看门狗，见 startDragWatchdog。
+    @State private var dragWatchdog: DispatchSourceTimer?
+
     var body: some View {
         SectionGroup(title: L.t("网络服务优先级"),
-                     subtitle: L.t("系统按这个顺序决定用哪条链路收发数据，排在上面的优先。改完点「应用顺序」写入；插拔网卡带出新服务后要再应用一次")) {
+                     subtitle: L.t("系统按这个顺序决定用哪条链路收发数据，排在上面的优先。按住任意一行拖动就能调顺序；改完点「应用顺序」写入；插拔网卡带出新服务后要再应用一次")) {
             Card {
                 if state.serviceOrder.isEmpty {
                     EmptyHint(text: L.t("正在读取网络服务…"))
                 } else {
-                    let entries = state.desiredServiceOrder
+                    let entries = orderedEntries
                     ForEach(entries) { entry in
                         if position(of: entry, in: entries) > 1 {
                             CardRowDivider()
@@ -260,7 +271,28 @@ struct ServiceOrderSection: View {
                     footer
                 }
             }
+            // 拖到列表空白处（页脚那一带）松手时，行的 performDrop 不会触发，
+            // 拖动状态会留在那里、那一行一直半透明。这里兜一层收尾。
+            // 只实现 performDrop 不实现 dropEntered：否则拖到某一行上时父子都响应，顺序会挪两次。
+            .onDrop(of: ["public.text"], delegate: FinishDraggingDelegate(finish: finishDragging))
         }
+    }
+
+    /// 当前该显示的顺序：拖动中按本地草稿排，否则按 AppState 的顺序。
+    private var orderedEntries: [ServiceOrderEntry] {
+        let entries = state.desiredServiceOrder
+        guard let draft = draftOrder else { return entries }
+        // 草稿里记的是名字。系统在拖动期间冒出新服务（插网卡）时草稿里没有它，
+        // 直接丢掉草稿改用真实顺序，比硬凑一份出来稳妥。
+        var byName: [String: ServiceOrderEntry] = [:]
+        for entry in entries { byName[entry.name] = entry }
+        var result: [ServiceOrderEntry] = []
+        for name in draft {
+            guard let entry = byName[name] else { return entries }
+            result.append(entry)
+        }
+        if result.count != entries.count { return entries }
+        return result
     }
 
     /// 第几位，从 1 开始。顺序列表里服务名不重复，可以直接按值找。
@@ -273,24 +305,123 @@ struct ServiceOrderSection: View {
         parts.append(entry.device.isEmpty ? L.t("无对应设备") : entry.device)
         if !entry.isEnabled { parts.append(L.t("已停用")) }
 
+        let isDragging = draggingName == entry.name
+
         return CardRow(icon: Symbols.resolve("arrow.up.arrow.down.circle", fallback: "arrow.up.arrow.down"),
                        iconTint: entry.isEnabled ? Theme.accent : Color.secondary,
                        title: entry.name,
                        subtitle: parts.joined(separator: " · "),
                        showsHover: false) {
-            HStack(spacing: 2) {
-                IconButton(symbol: "chevron.up",
-                           help: L.t("上移"),
-                           disabled: position(of: entry, in: entries) == 1) {
-                    state.moveServiceOrder(name: entry.name, offset: -1)
+            Image(systemName: Symbols.resolve("line.3.horizontal", fallback: "arrow.up.arrow.down"))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.secondary)
+                .frame(width: 24, height: 24)
+        }
+        // 整行都能拖，不用非得对准那个把手——把手只是提示「这里可以拖」。
+        .opacity(isDragging ? 0.4 : 1)
+        // 拖拽源挂在一层透明 overlay 上，而不是整行上。
+        //
+        // SwiftUI 的拖拽影子就是「拖拽源视图的快照」。挂在整行上，等于把这一行拍成
+        // 图片跟着光标走，松手后由 AppKit 播一段约 0.33 秒的淡出——实测 performDrop 到
+        // dropExited 隔了 347ms，而这一行本身在 performDrop 那一刻就恢复不透明了
+        // （draggingName 当场置 nil，全项目没有任何 withAnimation/.animation/.transition），
+        // 所以慢慢淡掉的是系统的影子，不是我们的视图。那段动画在 SwiftUI 侧关不掉：
+        // withTransaction + disablesAnimations 试过，打不到 AppKit 的拖拽会话。
+        // 唯一能动的是快照的内容——换成透明层，影子就是一张全透明的图，没有东西可淡出。
+        // 「正在拖哪一行」由上面那个 opacity(0.4) 和列表实时让位来表达，反馈并不少。
+        .overlay(
+            Color.clear
+                .contentShape(Rectangle())
+                .help(L.t("拖动调整顺序"))
+                .onDrag {
+                    draggingName = entry.name
+                    draftOrder = entries.map { $0.name }
+                    startDragWatchdog()
+                    return NSItemProvider(object: entry.name as NSString)
                 }
-                IconButton(symbol: "chevron.down",
-                           help: L.t("下移"),
-                           disabled: position(of: entry, in: entries) == entries.count) {
-                    state.moveServiceOrder(name: entry.name, offset: 1)
-                }
+        )
+        .onDrop(of: ["public.text"],
+                delegate: ServiceOrderDropDelegate(targetName: entry.name,
+                                                   draggingName: $draggingName,
+                                                   reorder: { dragged, target in
+                                                       reorderDraft(dragged: dragged, to: target)
+                                                   },
+                                                   finish: finishDragging))
+    }
+
+    /// 拖动经过某一行：只改本地草稿，不碰 AppState。
+    private func reorderDraft(dragged: String, to target: String) {
+        var names = draftOrder ?? state.desiredServiceOrder.map { $0.name }
+        guard let from = names.firstIndex(of: dragged) else { return }
+        guard let to = names.firstIndex(of: target) else { return }
+        guard from != to else { return }
+        let moved = names.remove(at: from)
+        names.insert(moved, at: to)
+        // 让位必须是瞬时的，不能包 withAnimation：拖动中每经过一行都会走到这里，
+        // 包了就等于同时挂起好几个布局动画，松手时集中收尾，看起来就是分几次慢慢落位。
+        draftOrder = names
+    }
+
+    /// 松手：把草稿提交出去，然后丢掉草稿回到显示真实顺序。
+    private func finishDragging() {
+        stopDragWatchdog()
+        guard let draft = draftOrder else {
+            draggingName = nil
+            return
+        }
+        state.setServiceOrder(names: draft)
+        draftOrder = nil
+        draggingName = nil
+    }
+
+    /// 盯住拖拽什么时候结束。
+    ///
+    /// 松手落在列表外面（拖到最上/最下一行再往外一松、松在窗口空白处甚至窗口外）时，
+    /// 没有任何 onDrop 会被调用，performDrop 和容器上那个兜底的 FinishDraggingDelegate
+    /// 都不触发，draggingName 就一直留着——那一行永远卡在半透明。
+    ///
+    /// 松手这件事本身拿不到通知：AppKit 不为拖拽会话的结束发通知，SwiftUI 也没有对应的
+    /// 回调。所以改成盯鼠标左键：拖动期间每 50ms 查一次按键状态，松开的第一次就收尾。
+    /// 查的是物理按键状态而不是事件，鼠标跑到窗口外照样能发现。
+    ///
+    /// 用 DispatchSourceTimer 挂在后台队列，而不是主 run loop 上的 Timer：拖拽期间
+    /// AppKit 跑在自己的嵌套 run loop 里，后台队列不受它影响，少一层「到底在哪个
+    /// run loop 模式下会被触发」的不确定性。
+    private func startDragWatchdog() {
+        stopDragWatchdog()
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInteractive))
+        timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
+        // 先确认按键是按下状态才「上膛」，之后连续几次都读到松开才收尾。
+        // 上膛这一步是保险：万一某个环境里读不到按下状态（触控板的三指拖拽就是这样，
+        // 物理左键并没有真的按下），看门狗永远不上膛，最坏也只是漏掉收尾；
+        // 反过来若直接信「松开」，就会在拖动中途把草稿提交掉、行也不高亮了，比原问题更糟。
+        // 连续三次（约 150ms）是防单次读数抖动。
+        var armed = false
+        var releasedTicks = 0
+        var fired = false
+        timer.setEventHandler {
+            if NSEvent.pressedMouseButtons & 0x1 != 0 {
+                armed = true
+                releasedTicks = 0
+                return
+            }
+            guard armed, !fired else { return }
+            releasedTicks += 1
+            if releasedTicks >= 3 {
+                // 定时器是在主线程上 cancel 的，在那之前可能还会再触发几次，标记一下别重复投递。
+                fired = true
+                DispatchQueue.main.async { finishDragging() }
             }
         }
+        timer.resume()
+        dragWatchdog = timer
+    }
+
+    private func stopDragWatchdog() {
+        if let timer = dragWatchdog {
+            timer.cancel()
+        }
+        dragWatchdog = nil
     }
 
     private var footer: some View {
@@ -319,6 +450,44 @@ struct ServiceOrderSection: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+}
+
+/// 拖到哪一行就把被拖的那项插到那一行的位置上。
+///
+/// 用 dropEntered 而不是等松手：拖过去的过程中顺序就跟着让位，松手时已经是最终位置，
+/// 不用等一次写入才看到结果。让位改的是视图的本地草稿，落盘只在松手时发生一次。
+private struct ServiceOrderDropDelegate: DropDelegate {
+    let targetName: String
+    @Binding var draggingName: String?
+    let reorder: (String, String) -> Void
+    let finish: () -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragging = draggingName else { return }
+        // 拖到自己身上什么都不做，否则会在原地反复插拔。
+        guard dragging != targetName else { return }
+        reorder(dragging, targetName)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        // 拖拽的语义是「移动」，不是拷贝。不声明的话光标会显示成加号。
+        return DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        finish()
+        return true
+    }
+}
+
+/// 拖到列表空白处松手时的收尾：不挪位置，只把草稿提交、清掉拖动状态。
+private struct FinishDraggingDelegate: DropDelegate {
+    let finish: () -> Void
+
+    func performDrop(info: DropInfo) -> Bool {
+        finish()
+        return true
     }
 }
 
