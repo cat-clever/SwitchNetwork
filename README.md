@@ -26,8 +26,8 @@ macOS 上按场景切换网络配置的小工具。
 - **交还系统** —— 不套用任何配置，把接口还给 macOS：先撤静态路由再切回 DHCP（路由的下一跳还在旧网段里，顺序反了会有一段流量被丢进黑洞），DNS 也一并交回自动获取。
 - **路由表** —— 直接看系统当前生效的 IPv4 路由表，按「默认路由 / 静态路由 / 接口直连 / 本机与组播」分组，能删单条、加临时路由、改已有路由。系统自带的路由也允许删，但删前会弹一次说明具体后果的确认。**删除可以撤回**：顶部会出一条限时提示条，页面下方还有一个「本次删除」列表，本次运行内随时可以还原（只在内存里，关掉应用就没了）。
 - **网络服务优先级** —— 直接管理 macOS 的「服务顺序」，系统据此决定用哪条链路收发数据。
-- **回收站** —— 删除配置先进回收站，默认保留 30 天，期间可以还原；超期或不想要的可以立刻彻底删除。
-- **iCloud 同步** —— 配置和回收站放在 iCloud Drive 里，多台 Mac 之间自动同步；机器上没开 iCloud 就自动退回本机目录。
+- **待删除** —— 删除配置先进「待删除」，默认保留 30 天，期间可以还原；超期或不想要的可以立刻彻底删除。它是应用自己的暂存区，不是访达里的废纸篓。
+- **iCloud 同步** —— 配置和待删除放在 iCloud Drive 里，多台 Mac 之间自动同步；机器上没开 iCloud 就自动退回本机目录。
 - **应用内检查更新** —— 启动后自动查一次，也可以手动查；发现新版本能直接下载并替换，旧版本留一份备份，可以一键回退。
 - **中英文界面** —— 跟随系统，也可以在设置里固定。深色/浅色/跟随系统。
 
@@ -68,7 +68,7 @@ macOS 上按场景切换网络配置的小工具。
 
 | 内容 | 位置 |
 |---|---|
-| 配置、回收站 | 有 iCloud：`~/Library/Mobile Documents/com~apple~CloudDocs/SwitchNetwork/`<br>没有 iCloud：`~/Library/Application Support/SwitchNetwork/` |
+| 配置、待删除 | 有 iCloud：`~/Library/Mobile Documents/com~apple~CloudDocs/SwitchNetwork/`<br>没有 iCloud：`~/Library/Application Support/SwitchNetwork/` |
 | 设置 | `~/Library/Application Support/SwitchNetwork/settings.json`（始终在本机） |
 | 日志 | `~/Library/Logs/SwitchNetwork.log` |
 

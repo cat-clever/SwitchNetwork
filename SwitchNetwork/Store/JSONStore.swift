@@ -2,7 +2,7 @@ import Foundation
 
 /// 一份数据放在哪一边。
 enum StoreScope {
-    /// 跟着 iCloud Drive 走：配置和回收站，多台 Mac 共用同一份。
+    /// 跟着 iCloud Drive 走：配置和待删除，多台 Mac 共用同一份。
     case synced
     /// 只在本机：设置。里面是开机启动、服务顺序这类跟具体机器绑定的东西，
     /// 同步过去只会让人困惑（服务名本来就因机器而异）。
@@ -33,7 +33,7 @@ enum LoadOutcome<T> {
 
 /// 数据的落盘位置。
 ///
-/// - 配置、回收站：优先 iCloud Drive 的 `SwitchNetwork/`，机器上没开 iCloud 就退回本机目录。
+/// - 配置、待删除：优先 iCloud Drive 的 `SwitchNetwork/`，机器上没开 iCloud 就退回本机目录。
 /// - 设置：始终在本机 `~/Library/Application Support/SwitchNetwork/`。
 enum JSONStore {
 

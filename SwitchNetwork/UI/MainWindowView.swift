@@ -191,13 +191,13 @@ struct TopNavBar: View {
     var body: some View {
         HStack(spacing: 14) {
             HStack(spacing: 8) {
-                Image(systemName: Symbols.resolve("arrow.triangle.swap", fallback: "network"))
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.white)
+                // 直接用 AppIcon 那张图（裁掉透明边距的版本），跟 Dock、访达里看到的是同一个。
+                // 之前用 SF Symbol 拼了一个相似的蓝底方块，但箭头是三角形循环，
+                // 跟图标的双向直箭头对不上。
+                Image("SwitchNetworkLogo")
+                    .resizable()
+                    .interpolation(.high)
                     .frame(width: 26, height: 26)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.accent)
-                    )
                 Text("SwitchNetwork")
                     .font(.system(size: 14, weight: .semibold))
             }

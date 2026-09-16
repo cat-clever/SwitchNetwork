@@ -26,8 +26,8 @@ Save a set of "IP / netmask / gateway / DNS / static routes" as a **profile**, h
 - **Hand back to the system** — applies no profile and returns the interface to macOS: static routes are removed first, then DHCP is restored (route next hops still live in the old subnet, so doing it in the other order blackholes traffic for a while), and DNS goes back to automatic.
 - **Routes** — shows the IPv4 routing table that is actually in effect right now, grouped into Default / Static / Interface Link / Local & Multicast, and lets you delete a single route, add a temporary one, or edit an existing one. System-supplied routes can be deleted too, but only after a confirmation that spells out the specific consequence. **Deletions can be undone**: a timed banner appears at the top, and a "Deleted This Session" list stays on the page so you can restore anything during this run (in memory only — it disappears when you quit).
 - **Network service priority** — manage macOS's "service order" directly; the system uses it to decide which link carries traffic.
-- **Trash** — deleted profiles go to the trash first and are kept for 30 days by default, and can be restored during that window. Expired or unwanted ones can be deleted permanently right away.
-- **iCloud sync** — profiles and the trash live in iCloud Drive and sync across your Macs; on a machine without iCloud the app falls back to a local folder automatically.
+- **Pending Deletion** — deleted profiles go to Pending Deletion first and are kept for 30 days by default, and can be restored during that window. Expired or unwanted ones can be deleted permanently right away. This is the app's own holding area, not the Finder's Trash.
+- **iCloud sync** — profiles and Pending Deletion live in iCloud Drive and sync across your Macs; on a machine without iCloud the app falls back to a local folder automatically.
 - **In-app update check** — checks once at launch and whenever you ask. A new version can be downloaded and installed in place; the previous version is kept as a backup for one-click rollback.
 - **Chinese and English UI** — follows the system language, or pin one in Settings. Light / dark / follow system.
 
@@ -68,7 +68,7 @@ Some operations need administrator rights. When they fail, the result of every s
 
 | Content | Location |
 |---|---|
-| Profiles, trash | With iCloud: `~/Library/Mobile Documents/com~apple~CloudDocs/SwitchNetwork/`<br>Without: `~/Library/Application Support/SwitchNetwork/` |
+| Profiles, Pending Deletion | With iCloud: `~/Library/Mobile Documents/com~apple~CloudDocs/SwitchNetwork/`<br>Without: `~/Library/Application Support/SwitchNetwork/` |
 | Settings | `~/Library/Application Support/SwitchNetwork/settings.json` (always local) |
 | Log | `~/Library/Logs/SwitchNetwork.log` |
 

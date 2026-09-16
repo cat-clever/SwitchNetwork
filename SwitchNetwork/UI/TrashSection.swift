@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// 回收站。删除的配置先落在这里，过了保留期才真的从磁盘上消失。
+/// 待删除。删除的配置先落在这里，过了保留期才真的从磁盘上消失。
 /// 空的时候整块不出现，不占地方。
 struct TrashSection: View {
     @EnvironmentObject private var state: AppState
 
     @State private var pendingAction: TrashAction?
 
-    /// 彻底删除和清空回收站都要二次确认，但同一个视图上挂两个 alert 会被后一个顶掉，
+    /// 彻底删除和全部彻底删除都要二次确认，但同一个视图上挂两个 alert 会被后一个顶掉，
     /// 所以合成一个待办动作。
     private enum TrashAction: Identifiable {
         case purge(TrashedProfile)
@@ -30,7 +30,7 @@ struct TrashSection: View {
     }
 
     private var content: some View {
-        SectionGroup(title: L.t("回收站"),
+        SectionGroup(title: L.t("待删除"),
                      subtitle: L.t("删除的配置先放在这里，超过 %d 天才真的从磁盘上删掉",
                                    state.settings.trashRetentionDays)) {
             VStack(spacing: 10) {
@@ -42,7 +42,7 @@ struct TrashSection: View {
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                     Spacer()
-                    SecondaryButton(title: L.t("清空回收站"), symbol: "trash.slash") {
+                    SecondaryButton(title: L.t("全部彻底删除"), symbol: "trash.slash") {
                         pendingAction = .emptyAll
                     }
                 }
@@ -58,16 +58,16 @@ struct TrashSection: View {
                              },
                              secondaryButton: .cancel(Text(L.t("取消"))))
             case .emptyAll:
-                return Alert(title: Text(L.t("清空回收站")),
+                return Alert(title: Text(L.t("全部彻底删除")),
                              message: Text(L.t("会彻底删除里面全部 %d 份配置，此操作不能撤销。", state.trash.count)),
-                             primaryButton: .destructive(Text(L.t("清空"))) {
+                             primaryButton: .destructive(Text(L.t("全部彻底删除"))) {
                                  state.emptyTrash()
                              },
                              secondaryButton: .cancel(Text(L.t("取消"))))
             }
         }
         .onAppear {
-            // 打开回收站时顺手清一次过期的，省得看到一堆早该消失的。
+            // 打开这一块时顺手清一次过期的，省得看到一堆早该消失的。
             state.purgeExpiredTrash()
         }
     }

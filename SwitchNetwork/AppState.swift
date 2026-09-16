@@ -30,7 +30,7 @@ final class AppState: ObservableObject {
     }
 
     @Published private(set) var profiles: [Profile] = []
-    /// 回收站。删除的配置先到这里，过了保留期才真的消失。
+    /// 待删除。删除的配置先到这里，过了保留期才真的消失。
     @Published private(set) var trash: [TrashedProfile] = []
     @Published private(set) var interfaces: [InterfaceStatus] = []
     @Published private(set) var privilegeGranted: Bool = false
@@ -136,7 +136,7 @@ final class AppState: ObservableObject {
 
     // MARK: - 落盘数据的读写
 
-    /// 读配置和回收站。两个文件都在同步范围内，一起读、一起判断能不能写。
+    /// 读配置和待删除。两个文件都在同步范围内，一起读、一起判断能不能写。
     ///
     /// 读不出来（iCloud 还没把文件下载下来）时不拿默认值顶上去，而是挂上只读闸、
     /// 过一秒再试，直到读到或超时——否则会用空数组覆盖掉云端的真配置。
@@ -204,7 +204,7 @@ final class AppState: ObservableObject {
         JSONStore.save(trash, to: Self.trashFile, scope: .synced)
     }
 
-    /// 配置和回收站存在哪，给设置页显示。
+    /// 配置和待删除存在哪，给设置页显示。
     var storageLocationLabel: String {
         return JSONStore.isUsingCloud ? L.t("iCloud Drive（多台 Mac 自动同步）") : L.t("本机（这台机器没开 iCloud）")
     }
@@ -427,22 +427,22 @@ final class AppState: ObservableObject {
         return updated
     }
 
-    /// 删除 = 移进回收站，过了保留期才真的从磁盘上消失。
+    /// 删除 = 放进待删除，过了保留期才真的从磁盘上消失。
     func delete(profileID: UUID) {
         guard let target = profile(withID: profileID) else { return }
         guard !JSONStore.isFrozen else {
             Log.shared.error(L.t("暂时不能写入配置，删除已取消：%@", storageWarning ?? ""))
             return
         }
-        // 先写回收站再改配置列表：中间万一出错，多留一份比少一份安全。
+        // 先写待删除再改配置列表：中间万一出错，多留一份比少一份安全。
         trash.insert(TrashedProfile(profile: target), at: 0)
         persistTrash()
         profiles.removeAll { $0.id == profileID }
         persistProfiles()
-        Log.shared.info(L.t("已把「%@」移入回收站，%d 天后彻底删除", target.name, settings.trashRetentionDays))
+        Log.shared.info(L.t("已删除「%@」，%d 天后彻底删除", target.name, settings.trashRetentionDays))
     }
 
-    // MARK: - 回收站
+    // MARK: - 待删除
 
     func restoreFromTrash(id: UUID) {
         guard let index = trash.firstIndex(where: { $0.id == id }) else { return }
@@ -472,11 +472,11 @@ final class AppState: ObservableObject {
         let count = trash.count
         trash.removeAll()
         persistTrash()
-        Log.shared.info(L.t("已清空回收站，彻底删除 %d 份配置", count))
+        Log.shared.info(L.t("已全部彻底删除 %d 份配置", count))
     }
 
-    /// 清掉超过保留期的。启动时、打开回收站时、改保留天数时各跑一次。
-    /// 只读模式下跳过：那会儿回收站的内容都还没读进来，清一遍等于误删。
+    /// 清掉超过保留期的。启动时、打开这一块时、改保留天数时各跑一次。
+    /// 只读模式下跳过：那会儿这里的内容都还没读进来，清一遍等于误删。
     func purgeExpiredTrash() {
         guard !JSONStore.isFrozen else { return }
         let days = settings.trashRetentionDays
@@ -485,7 +485,7 @@ final class AppState: ObservableObject {
         guard removed > 0 else { return }
         trash = kept
         persistTrash()
-        Log.shared.info(L.t("回收站里有 %d 份配置超过 %d 天，已彻底删除", removed, days))
+        Log.shared.info(L.t("待删除里有 %d 份配置超过 %d 天，已彻底删除", removed, days))
     }
 
     // MARK: - 从本机旧目录搬到 iCloud

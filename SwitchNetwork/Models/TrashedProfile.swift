@@ -1,9 +1,9 @@
 import Foundation
 
-/// 回收站里的一份配置。删配置先进这里，过了保留期才真的从磁盘上消失。
+/// 待删除里的一份配置。删配置先进这里，过了保留期才真的从磁盘上消失。
 struct TrashedProfile: Identifiable, Codable, Equatable {
 
-    /// 直接用里面那份配置的 id：同一时刻回收站里不会有同一个配置的两份记录，
+    /// 直接用里面那份配置的 id：同一时刻这里不会有同一个配置的两份记录，
     /// 界面上的列表也就不用再造一层 id。
     var id: UUID { return profile.id }
 
@@ -24,7 +24,7 @@ struct TrashedProfile: Identifiable, Codable, Equatable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         profile = try container.decode(Profile.self, forKey: .profile)
         // 缺 deletedAt（手工改过、或别的东西写进来的）就从现在开始算，
-        // 而不是当成"很久以前删的"立刻清掉——这里是回收站，宁可多留一会儿。
+        // 而不是当成"很久以前删的"立刻清掉——这里是待删除，宁可多留一会儿。
         deletedAt = container.value(.deletedAt, default: Date())
     }
 

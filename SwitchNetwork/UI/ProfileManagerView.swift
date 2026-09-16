@@ -146,7 +146,6 @@ private struct ProfileCard: View {
     let status: InterfaceStatus
     let onEdit: () -> Void
 
-    @State private var pendingDelete: Profile?
     @State private var inspection: ProfileRouteInspection?
     @State private var isCheckingRoutes = false
 
@@ -163,15 +162,6 @@ private struct ProfileCard: View {
                     routeSection
                 }
             }
-        }
-        .alert(item: $pendingDelete) { target in
-            Alert(title: Text(L.t("删除配置")),
-                  message: Text(L.t("确定要把「%@」移入回收站吗？%d 天后会自动彻底删除。",
-                                    target.name, state.settings.trashRetentionDays)),
-                  primaryButton: .destructive(Text(L.t("移入回收站"))) {
-                      state.delete(profileID: target.id)
-                  },
-                  secondaryButton: .cancel(Text(L.t("取消"))))
         }
         .onAppear {
             if !profile.routes.isEmpty && inspection == nil && !isCheckingRoutes {
@@ -241,12 +231,23 @@ private struct ProfileCard: View {
             IconButton(symbol: "doc.on.doc", help: L.t("克隆一份")) {
                 state.clone(profileID: profile.id)
             }
-            IconButton(symbol: "trash", help: L.t("移入回收站"), tint: Theme.dangerColor) {
-                pendingDelete = profile
+            IconButton(symbol: "trash", help: L.t("删除"), tint: Theme.dangerColor) {
+                confirmDelete()
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+    }
+
+    private func confirmDelete() {
+        let confirmed = ConfirmAlert.present(
+            title: L.t("删除配置"),
+            message: L.t("确定要删除「%@」吗？会先放进「待删除」，%d 天后自动彻底删除，期间可以还原。",
+                         profile.name, state.settings.trashRetentionDays),
+            confirmTitle: L.t("删除"))
+        if confirmed {
+            state.delete(profileID: profile.id)
+        }
     }
 
     private var validationRow: some View {

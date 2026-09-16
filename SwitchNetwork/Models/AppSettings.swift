@@ -31,7 +31,7 @@ struct AppSettings: Codable, Equatable {
     /// 期望的网络服务顺序（服务名按优先级从高到低）。
     /// 空数组表示还没设过，此时界面直接显示系统当前顺序。
     var serviceOrder: [String]
-    /// 删除的配置在回收站里留多少天，超期才彻底删除。
+    /// 删除的配置在「待删除」里留多少天，超期才彻底删除。
     var trashRetentionDays: Int
     /// 已经问过「要不要把本机已有的配置导入 iCloud」。
     var didOfferICloudMigration: Bool
@@ -75,7 +75,7 @@ struct AppSettings: Codable, Equatable {
         debounceSeconds = min(max(debounce, 0.5), 10)
         reconcileOnLaunch = container.value(.reconcileOnLaunch, default: true)
         serviceOrder = container.value(.serviceOrder, default: [])
-        // 下限 1 天：0 会让回收站失去意义，用户想立刻清空可以在回收站里手动删。
+        // 下限 1 天：0 会让「待删除」失去意义，用户想立刻清空可以在那一块里手动删。
         let retention = container.value(.trashRetentionDays, default: 30)
         trashRetentionDays = min(max(retention, 1), 365)
         didOfferICloudMigration = container.value(.didOfferICloudMigration, default: false)

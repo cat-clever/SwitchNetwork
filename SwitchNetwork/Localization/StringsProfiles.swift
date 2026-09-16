@@ -62,9 +62,9 @@ let englishStringsProfiles: [String: String] = [
     "还没有保存任何配置，点下面的按钮新建一份": "No profiles saved yet. Click the button below to create one.",
     "无可写入的网络服务": "No writable network service",
     "删除配置": "Delete Profile",
-    "移入回收站": "Move to Trash",
-    "确定要把「%@」移入回收站吗？%d 天后会自动彻底删除。": "Move \"%@\" to the trash? It will be deleted permanently after %d days.",
-    "已把「%@」移入回收站，%d 天后彻底删除": "Moved \"%@\" to the trash; it will be deleted permanently in %d days.",
+    "删除": "Delete",
+    "确定要删除「%@」吗？会先放进「待删除」，%d 天后自动彻底删除，期间可以还原。": "Delete \"%@\"? It will be moved to \"Pending Deletion\" first and permanently removed after %d days; you can restore it in the meantime.",
+    "已删除「%@」，%d 天后彻底删除": "Deleted \"%@\"; it will be permanently removed in %d days.",
     "自动应用": "Auto Apply",
     "生效中": "Active",
     "配置有误": "Invalid",
@@ -90,8 +90,8 @@ let englishStringsProfiles: [String: String] = [
     "应用时把「%@」排到服务顺序第一位，其他服务的相对顺序不变": "On apply, \"%@\" moves to the first position in the service order; the other services keep their relative order.",
     "置顶": "Top",
 
-    // MARK: - 回收站
-    "回收站": "Trash",
+    // MARK: - 待删除
+    "待删除": "Pending Deletion",
     "删除的配置先放在这里，超过 %d 天才真的从磁盘上删掉": "Deleted profiles stay here for %d days before they are removed from disk.",
     "共 %d 份": "%d in total",
     "还剩 %d 天": "%d days left",
@@ -103,8 +103,8 @@ let englishStringsProfiles: [String: String] = [
     "彻底删除，不再恢复": "Delete permanently; this cannot be undone",
     "确定要彻底删除「%@」吗？这一步不能撤销。": "Permanently delete \"%@\"? This cannot be undone.",
     "已彻底删除「%@」": "Permanently deleted \"%@\"",
-    "清空回收站": "Empty Trash",
-    "会彻底删除里面全部 %d 份配置，此操作不能撤销。": "This permanently deletes all %d profiles in the trash and cannot be undone.",
-    "已清空回收站，彻底删除 %d 份配置": "Emptied the trash, permanently deleting %d profiles.",
-    "回收站里有 %d 份配置超过 %d 天，已彻底删除": "%d profiles in the trash passed the %d-day limit and were permanently deleted.",
+    "全部彻底删除": "Delete All Permanently",
+    "会彻底删除里面全部 %d 份配置，此操作不能撤销。": "This permanently deletes all %d profiles listed here and cannot be undone.",
+    "已全部彻底删除 %d 份配置": "Permanently deleted all %d profiles.",
+    "待删除里有 %d 份配置超过 %d 天，已彻底删除": "%d profiles in Pending Deletion passed the %d-day limit and were permanently deleted.",
 ]

@@ -185,8 +185,8 @@ struct SettingsView: View {
                         showsHover: false)
                 CardRowDivider()
                 CardRow(icon: Symbols.resolve("trash", fallback: "trash"),
-                        title: L.t("回收站保留天数"),
-                        subtitle: L.t("删除的配置先放回收站，超过这个天数才真的从磁盘上删掉"),
+                        title: L.t("待删除保留天数"),
+                        subtitle: L.t("删除的配置先放进「待删除」，超过这个天数才真的从磁盘上删掉"),
                         showsHover: false) {
                     Stepper(value: $state.settings.trashRetentionDays, in: 1...365) {
                         Text(L.t("%d 天", state.settings.trashRetentionDays))
