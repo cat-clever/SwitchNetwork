@@ -147,7 +147,7 @@ private struct ProfileCard: View {
     let onEdit: () -> Void
 
     @State private var pendingDelete: Profile?
-    @State private var routeChecks: [RouteCheckResult]?
+    @State private var inspection: ProfileRouteInspection?
     @State private var isCheckingRoutes = false
 
     var body: some View {
@@ -158,7 +158,7 @@ private struct ProfileCard: View {
                     CardRowDivider()
                     validationRow
                 }
-                if !profile.routes.isEmpty || routeChecks != nil {
+                if showsRouteSection {
                     CardRowDivider()
                     routeSection
                 }
@@ -174,7 +174,7 @@ private struct ProfileCard: View {
                   secondaryButton: .cancel(Text(L.t("取消"))))
         }
         .onAppear {
-            if !profile.routes.isEmpty && routeChecks == nil && !isCheckingRoutes {
+            if !profile.routes.isEmpty && inspection == nil && !isCheckingRoutes {
                 checkRoutes()
             }
         }
@@ -183,6 +183,11 @@ private struct ProfileCard: View {
             if identifier == profile.id {
                 checkRoutes()
             }
+        }
+        .onReceive(state.routeTableChanged) { _ in
+            // 用户在路由表页增删改之后，这里的对照结论可能已经过期了。
+            // 不刷新的话会出现"路由表页刚删掉，配置页还说已生效"这种自相矛盾。
+            if !profile.routes.isEmpty { checkRoutes() }
         }
     }
 
@@ -271,7 +276,7 @@ private struct ProfileCard: View {
                 Text(L.t("静态路由"))
                     .font(.system(size: 11, weight: .semibold))
                 if isCheckingRoutes {
-                    Text(L.t("正在检查…"))
+                    Text(L.t("正在对照路由表…"))
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
                 }
@@ -281,26 +286,62 @@ private struct ProfileCard: View {
             .padding(.top, 9)
             .padding(.bottom, 5)
 
-            if profile.routes.isEmpty {
-                Text(L.t("没有配置静态路由"))
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 9)
-            } else {
-                ForEach(routeRows) { row in
-                    RouteCheckRow(result: row)
+            ForEach(routeRows) { row in
+                RouteCheckRow(result: row)
+            }
+            .padding(.bottom, 5)
+
+            if !undeclaredRows.isEmpty {
+                CardRowDivider()
+                undeclaredHeader
+                ForEach(undeclaredRows) { entry in
+                    UndeclaredRouteRow(entry: entry, ownerName: state.profileName(owning: entry))
                 }
                 .padding(.bottom, 5)
             }
         }
     }
 
+    /// 路由表里挂在这个接口上、配置却没写的静态路由。
+    /// 用户最容易被这类路由搞糊涂：「我没配过它，它哪来的」。
+    private var undeclaredHeader: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Image(systemName: Symbols.resolve("questionmark.circle", fallback: "circle"))
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.warningColor)
+                Text(L.t("配置里没有、但接口上有的路由"))
+                    .font(.system(size: 11, weight: .semibold))
+                Spacer(minLength: 0)
+            }
+            Text(L.t("这些路由挂在 %@ 上，但这份配置里没有写。本应用只能确认不是这份配置写的，具体来源（VPN、代理软件、系统自动生成）判断不了。", profile.interfaceIdentifier))
+                .font(.system(size: 10.5))
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 9)
+        .padding(.bottom, 5)
+    }
+
+    private var undeclaredRows: [RouteEntry] {
+        guard let inspection = inspection else { return [] }
+        return inspection.undeclared
+    }
+
     private var routeRows: [RouteCheckResult] {
-        if let checks = routeChecks { return checks }
-        // 检查要真的去查系统路由表（每条一次 route -n get），只能在后台跑，
+        if let checks = inspection { return checks.results }
+        // 对照要真的去读系统路由表，只能在后台跑，
         // 所以没检查过的时候只展示配置内容，不显示结论。
-        return profile.routes.map { RouteCheckResult(route: $0, status: RouteCheckStatus.notChecked) }
+        return profile.routes.map { RouteCheckResult(route: $0, status: RouteCheckStatus.notChecked, actual: nil) }
+    }
+
+    /// 只有配了静态路由才做对照。
+    ///
+    /// 没有配置路由就没有「配置里写的」这一侧可对，单列一份接口上的路由只是噪音清单；
+    /// 而且每张卡片各读一次路由表，配置越多越慢，没必要为了一份清单白读。
+    private var showsRouteSection: Bool {
+        return !profile.routes.isEmpty
     }
 
     // MARK: - 计算
@@ -335,17 +376,17 @@ private struct ProfileCard: View {
     private func checkRoutes() {
         if profile.routes.isEmpty {
             // 路由被删光了，收起结论区，别留一份过期结果。
-            routeChecks = nil
+            inspection = nil
             return
         }
         guard !isCheckingRoutes else { return }
         isCheckingRoutes = true
         let target = profile
         DispatchQueue.global(qos: .userInitiated).async {
-            let results = RouteManager.check(target)
+            let result = RouteManager.inspectProfile(target)
             DispatchQueue.main.async {
                 isCheckingRoutes = false
-                routeChecks = results
+                inspection = result
             }
         }
     }

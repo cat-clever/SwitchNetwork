@@ -91,6 +91,11 @@ final class AppState: ObservableObject {
     /// 界面上对应的那张卡片收到后重新检查静态路由，让用户马上看到"到没到系统里"。
     let profileSaved = PassthroughSubject<UUID, Never>()
 
+    /// 系统路由表被改过（在「路由表」页增删改，或应用配置后）就发一次。
+    /// 配置管理页的「配置里写的 vs 路由表里实际的」对照收到后重查，
+    /// 否则会留下「路由表页刚删掉、配置页还说已生效」这种自相矛盾的显示。
+    let routeTableChanged = PassthroughSubject<Void, Never>()
+
     private let applyQueue = DispatchQueue(label: "com.CleverCat.SwitchNetwork.apply")
     private var isUpdatingLoginItem = false
     private var hasStarted = false
@@ -759,7 +764,10 @@ final class AppState: ObservableObject {
         applyQueue.async {
             var outcome = RouteOperationOutcome()
             do {
-                try RouteManager.delete(entry: old)
+                // 旧的那条可能已经不在了（界面显示的是上一次读的快照），
+                // 那种情况 removed 为 false，但用户的目的就是「改成新的」，
+                // 直接往下加即可，不当失败处理。
+                _ = try RouteManager.delete(entry: old)
                 do {
                     outcome.detail = try RouteManager.apply(route)
                 } catch {
@@ -787,8 +795,13 @@ final class AppState: ObservableObject {
 
     /// 这条路由的网段是不是某份配置里写着的，是的话返回配置名。
     ///
-    /// 只比网段不比下一跳：配置里只要写着这个网段，下次自动应用就会把这条路由写回来，
-    /// 这正是要在界面上提醒用户的事。本应用是唯一按配置写路由的主体，命中基本可以确定是它写的。
+    /// 只比网段和掩码，不比下一跳、也不限定接口：配置里只要写着这个网段，
+    /// 下次应用就会把这条路由写回来，这正是要在界面上提醒用户的事。
+    ///
+    /// 不限定接口是有意的：`route add` 不绑定接口，路由落在哪个接口由网关怎么走决定，
+    /// 所以「配置绑 en1、路由出现在 en0」是正常情况，按接口过滤反而会漏报。
+    /// 反过来，这里命中只说明「某份配置写着这个网段」，不能反推现在这条就是本应用写的——
+    /// VPN、代理软件、系统都会往表里写路由。
     func profileName(owning entry: RouteEntry) -> String? {
         for profile in profiles {
             for route in profile.routes {
@@ -814,6 +827,13 @@ final class AppState: ObservableObject {
     private func finishRouteOperation(_ outcome: RouteOperationOutcome, subject: String) {
         let read = RouteManager.readRoutes()
         DispatchQueue.main.async {
+            // 发信号之前先留一份旧快照。判断「表到底变没变」不能看 detail/failure：
+            // 「已经不在表里了」「已被系统重新生成」「已存在且下一跳一致」这几种都会
+            // 带着 detail、不带 failure 返回，实际却一行都没动。比内容最省事也最准，
+            // 而且改路由那种「先删后加、加失败再回滚」的情况，回滚成功时前后一致、
+            // 自然就不发信号了，不用再单独判一次。
+            let previous = self.systemRoutes
+
             self.routeOperationCount = max(0, self.routeOperationCount - 1)
             self.systemRoutes = read.routes
             self.routeLoadFailed = read.failed
@@ -842,6 +862,13 @@ final class AppState: ObservableObject {
                     undoID = item.id
                 }
                 self.showRouteBanner(text: detail, isError: false, undoID: undoID)
+            }
+
+            // 只有真改动了路由表才通知：失败的、以及「本来就不在表里」的那次都没改变
+            // 系统状态，让配置页白查一遍没必要。比对整张表而不是只看某一行，
+            // 是因为改动可能连带影响其他行（例如改路由是删一条加一条）。
+            if previous != read.routes {
+                self.routeTableChanged.send()
             }
         }
     }
@@ -1039,6 +1066,11 @@ final class AppState: ObservableObject {
                 }
                 // 让界面尽快反映写入后的真实配置
                 self.monitor.refresh()
+                // 这份配置带静态路由的话，路由表刚被改过，配置页的对照结论已经过期。
+                // 失败时也发：多步写入可能只成功了一部分，表的状态照样和之前不同。
+                if !profile.routes.isEmpty {
+                    self.routeTableChanged.send()
+                }
                 // 刚置顶过，系统顺序已经变了，把它收成期望顺序，
                 // 免得「网络服务优先级」那块一直提示与系统不一致。
                 if profile.promoteServiceToTop && !report.hasFailure {

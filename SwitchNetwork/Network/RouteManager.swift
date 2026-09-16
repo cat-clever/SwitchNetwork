@@ -60,6 +60,19 @@ struct RouteCheckResult: Identifiable {
     var id: String { return route.id.uuidString }
     let route: Route
     let status: RouteCheckStatus
+    /// 路由表里实际匹配到的那一行，界面拿它和上面配置里写的做对照。
+    ///
+    /// `.missing` 时是 nil：那种情况查到的只是系统兜底的默认路由，不是这条路由本身，
+    /// 摆出来会让人以为"这条在表里，只是下一跳不对"。
+    let actual: RouteEntry?
+}
+
+/// 一份配置的路由体检结果：逐条对照 + 该接口上多出来的路由。
+struct ProfileRouteInspection {
+    let results: [RouteCheckResult]
+    /// 路由表里挂在该接口上、但这份配置没写的静态路由。
+    /// 用来回答「我没配过这条，它哪来的」——多半是在路由表页手动加的，或者 VPN 下发的。
+    let undeclared: [RouteEntry]
 }
 
 enum RouteManager {
@@ -211,38 +224,111 @@ enum RouteManager {
 
     // MARK: - 检查
 
-    static func check(_ profile: Profile) -> [RouteCheckResult] {
+    /// 配置管理页要的完整体检：每条配置路由的对照结论，外加接口上多出来的路由。
+    ///
+    /// 只算一遍路由表：逐条 inspect 会各跑一次 route -n get（N 条配置就 N 次进程），
+    /// 而多出来的路由本来就要整张表，所以这里一次读表全用上。
+    static func inspectProfile(_ profile: Profile) -> ProfileRouteInspection {
+        let table = readRoutes().routes
         var results: [RouteCheckResult] = []
         for route in profile.routes {
-            results.append(RouteCheckResult(route: route, status: status(of: route)))
+            let verdict = evaluate(route, entry: match(route, in: table))
+            results.append(RouteCheckResult(route: route,
+                                            status: verdict.status,
+                                            actual: verdict.actual))
         }
-        return results
+        return ProfileRouteInspection(results: results,
+                                      undeclared: undeclaredRoutes(profile, in: table))
     }
 
-    static func status(of route: Route) -> RouteCheckStatus {
+    /// 在已读到的路由表里找这个网段对应的那一行。
+    /// 判定口径要和 inspectProfile 一致，否则同一件事两个页面结论不同。
+    private static func match(_ route: Route, in table: [RouteEntry]) -> RouteEntry? {
+        guard let network = route.normalizedNetwork else { return nil }
+        return match(network: network, mask: route.subnetMask, in: table)
+    }
+
+    /// 按网段找表里的那一行：先要掩码完全一致的，退而求其次同网段任意掩码。
+    ///
+    /// 第二档是为了让界面能说出「实际掩码是 X」，而不是笼统地报一句「表里没有」。
+    /// 默认路由永远不参与匹配（它不属于任何具体网段）。
+    private static func match(network: String, mask: String, in table: [RouteEntry]) -> RouteEntry? {
+        for entry in table where entry.destination == network && entry.mask == mask {
+            return entry
+        }
+        for entry in table where entry.destination == network && !entry.isDefault {
+            return entry
+        }
+        return nil
+    }
+
+    /// 由「配置里写的一条」和「表里找到的那一行」得出结论，外加该给界面看的那一行。
+    ///
+    /// 两个入口（读整张表、单条 route -n get）共用这一套判定：同一件事在配置页和
+    /// 应用报告里给出不一样的结论，比不显示更糟。
+    ///
+    /// `actual` 在 `.missing` 时一律为 nil——包括「只匹配到系统兜底的默认路由」那种情况。
+    /// 那种情况摆出默认路由那一行，会让人以为「这条在表里，只是下一跳不对」。
+    private static func evaluate(_ route: Route,
+                                 entry: RouteEntry?) -> (status: RouteCheckStatus, actual: RouteEntry?) {
         guard let network = route.normalizedNetwork, let prefix = route.prefixLength else {
-            return .missing
+            return (.missing, nil)
         }
-        guard let entry = lookup(destination: "\(network)/\(prefix)") else {
-            return .missing
-        }
-        if entry.isDefault && prefix != 0 {
-            return .missing
-        }
-        if entry.destination != network {
-            return .missing
-        }
+        guard let entry = entry else { return (.missing, nil) }
+        if entry.isDefault && prefix != 0 { return (.missing, nil) }
+        if entry.destination != network { return (.missing, nil) }
         if entry.gateway.hasPrefix("link#") {
             // 直连网段由系统自动生成路由，静态路由插不进去。
-            return .connectedConflict(gateway: entry.gateway)
+            return (.connectedConflict(gateway: entry.gateway), entry)
         }
         if entry.mask != route.subnetMask {
-            return .maskMismatch(expected: route.subnetMask, actual: entry.mask)
+            return (.maskMismatch(expected: route.subnetMask, actual: entry.mask), entry)
         }
         if !route.gateway.isEmpty && entry.gateway != route.gateway {
-            return .wrongGateway(expected: route.gateway, actual: entry.gateway)
+            return (.wrongGateway(expected: route.gateway, actual: entry.gateway), entry)
         }
-        return .ok
+        return (.ok, entry)
+    }
+
+    /// 路由表里挂在同一接口上、这份配置没写的静态路由。
+    ///
+    /// 只挑静态路由（跳过默认路由、直连、本机和组播）：那些是系统按接口自己生成的，
+    /// 每份配置都会"多出"一堆，列出来只会淹没真正需要注意的那几条。
+    private static func undeclaredRoutes(_ profile: Profile, in table: [RouteEntry]) -> [RouteEntry] {
+        guard !profile.interfaceIdentifier.isEmpty else { return [] }
+        var declared = Set<String>()
+        for route in profile.routes {
+            if let network = route.normalizedNetwork {
+                declared.insert("\(network)/\(route.subnetMask)")
+            }
+        }
+        var seen = Set<String>()
+        var result: [RouteEntry] = []
+        for entry in table where entry.origin == .staticRoute {
+            if entry.interface != profile.interfaceIdentifier { continue }
+            if declared.contains("\(entry.destination)/\(entry.mask)") { continue }
+            if seen.insert(entry.id).inserted { result.append(entry) }
+        }
+        return result
+    }
+
+    /// 只要结论的调用方用这个（应用配置时判断要不要写入）。
+    static func status(of route: Route) -> RouteCheckStatus {
+        return inspect(route).status
+    }
+
+    /// 查一条静态路由在系统路由表里的实际状态，顺带把匹配到的那一行带出来。
+    ///
+    /// 界面要拿 actual 做「配置里写的」和「路由表里实际的」对照，所以结论和那一行一起返回，
+    /// 免得为了显示再去查一遍。
+    ///
+    /// 走整张表而不是 `route -n get`：那个问的是「去这个目的地的流量走哪条」，
+    /// 是最长前缀匹配，不是「表里有没有这一条」。实测 /32 上它会直接退回默认路由，
+    /// 于是配置里的主机路由永远被判成不存在——「交还系统」据此跳过删除，路由撤不掉。
+    /// 主机路由（flags UH）的输出里也没有 mask 行，连解析都拿不到。
+    /// 和 inspectProfile 用同一份数据、同一套判定，两个入口就不会再给出不同结论。
+    static func inspect(_ route: Route) -> (status: RouteCheckStatus, actual: RouteEntry?) {
+        return evaluate(route, entry: match(route, in: readRoutes().routes))
     }
 
     // MARK: - 写入
