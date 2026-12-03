@@ -187,7 +187,7 @@ struct AutomationView: View {
         if !state.privilegeGranted {
             return Symbols.resolve("lock.fill", fallback: "lock")
         }
-        if status.matches(target) && !state.needsServicePromotion(target) {
+        if state.isProfileEffective(target, on: status) && !state.needsServicePromotion(target) {
             return Symbols.resolve("checkmark.circle.fill", fallback: "checkmark.circle")
         }
         return Symbols.resolve("exclamationmark.triangle.fill", fallback: "exclamationmark.triangle")
@@ -196,7 +196,7 @@ struct AutomationView: View {
     private func stateTint(for status: InterfaceStatus, target: Profile) -> Color {
         if !status.isConnected { return Color.secondary }
         if !state.privilegeGranted { return Theme.warningColor }
-        return status.matches(target) && !state.needsServicePromotion(target) ? Theme.successColor : Theme.warningColor
+        return state.isProfileEffective(target, on: status) && !state.needsServicePromotion(target) ? Theme.successColor : Theme.warningColor
     }
 
     private func autoTargetText(_ target: Profile) -> String {
@@ -213,7 +213,7 @@ struct AutomationView: View {
         if !state.privilegeGranted {
             return L.t("缺少 root 权限，无法自动应用「%@」", target.name)
         }
-        if status.matches(target) {
+        if state.isProfileEffective(target, on: status) {
             // IP/DNS/路由都对上了，但这份配置要求置顶而顺序没到位，不能算已生效。
             if state.needsServicePromotion(target) {
                 return L.t("当前配置已符合「%@」，但还没排到服务顺序第一位", target.name)

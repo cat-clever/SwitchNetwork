@@ -45,6 +45,13 @@ struct InterfaceCard: View {
     let status: InterfaceStatus
 
     @State private var isConfirmingRestore = false
+    /// 当前配置的静态路由体检结果。只在这一行摘要里用，明细靠 isRoutesExpanded 展开。
+    @State private var routeInspection: ProfileRouteInspection?
+    @State private var inspectedProfileID: UUID?
+    @State private var isCheckingRoutes = false
+    @State private var isRoutesExpanded = false
+    /// 每次发起检查就自增，用来作废上一次在途的结果。见 checkRoutes。
+    @State private var routeCheckToken = 0
 
     var body: some View {
         Card {
@@ -62,11 +69,36 @@ struct InterfaceCard: View {
                             title: L.t("无法写入配置"),
                             subtitle: L.t("接口 %@ 在系统里没有对应的网络服务，请先到「系统设置 → 网络」里添加", status.identifier))
                 }
+                if showsRouteSummary {
+                    CardRowDivider()
+                    routeSummaryRow
+                    if isRoutesExpanded, let inspection = currentRouteInspection {
+                        ForEach(inspection.results) { result in
+                            RouteCheckRow(result: result)
+                        }
+                    }
+                }
                 if let report = state.report(for: status.identifier) {
                     CardRowDivider()
                     ApplyReportRow(report: report)
                 }
             }
+        }
+        .onAppear { checkRoutes() }
+        // 换成另一份配置后，之前那份的对照结论就不作数了。currentProfile 依赖接口状态，
+        // 而 apply 之后 monitor.refresh() 是异步的，所以要等它真正变过来再重查，
+        // 不能在按钮的 action 里当场查——那一刻读到的还是旧配置。
+        .onChange(of: currentProfileID) { _ in
+            isRoutesExpanded = false
+            routeInspection = nil
+            inspectedProfileID = nil
+            checkRoutes()
+        }
+        .onReceive(state.routeTableChanged) { _ in
+            checkRoutes()
+        }
+        .onReceive(state.profileSaved) { identifier in
+            if currentProfileID == identifier.uuidString { checkRoutes() }
         }
         .alert(isPresented: $isConfirmingRestore) {
             Alert(title: Text(L.t("不使用配置")),
@@ -235,6 +267,129 @@ struct InterfaceCard: View {
     private func isCurrent(_ profile: Profile) -> Bool {
         guard let current = currentProfile else { return false }
         return current.id == profile.id
+    }
+
+    // MARK: - 静态路由对照
+
+    /// 当前配置的 id。用它驱动重查：换成另一份配置时 id 会变，
+    /// 但配置内容被编辑时 id 不变，那条路走 profileSaved，两条一起才覆盖全。
+    private var currentProfileID: String {
+        guard let profile = currentProfile else { return "" }
+        return profile.id.uuidString
+    }
+
+    /// 只有当前生效的配置带了静态路由，才需要这一行。
+    private var showsRouteSummary: Bool {
+        guard let profile = currentProfile else { return false }
+        return !profile.routes.isEmpty
+    }
+
+    /// 只在结果确实属于当前展示的配置时才返回，避免切配置瞬间把上一份配置的对照结果贴到新配置下面。
+    private var currentRouteInspection: ProfileRouteInspection? {
+        guard let currentID = currentProfile?.id, inspectedProfileID == currentID else { return nil }
+        return routeInspection
+    }
+
+    private var routeCheckResults: [RouteCheckResult] {
+        guard let inspection = currentRouteInspection else { return [] }
+        return inspection.results
+    }
+
+    private var routeProblemCount: Int {
+        return routeCheckResults.filter { $0.status.isProblem }.count
+    }
+
+    private var routeSummaryTitle: String {
+        guard let profile = currentProfile else { return "" }
+        guard let inspection = currentRouteInspection else {
+            return isCheckingRoutes ? L.t("正在对照路由表…") : L.t("尚未检查")
+        }
+        let problems = inspection.results.filter { $0.status.isProblem }.count
+        if problems == 0 {
+            return L.t("%d 条静态路由，均已生效", profile.routes.count)
+        }
+        return L.t("%d 条静态路由，%d 条未生效", profile.routes.count, problems)
+    }
+
+    private var routeSummaryIcon: String {
+        if routeProblemCount > 0 {
+            return Symbols.resolve("exclamationmark.triangle.fill", fallback: "exclamationmark.triangle")
+        }
+        if currentRouteInspection == nil {
+            return Symbols.resolve("questionmark.circle", fallback: "circle")
+        }
+        return Symbols.resolve("checkmark.circle.fill", fallback: "checkmark.circle")
+    }
+
+    private var routeSummaryTint: Color {
+        if routeProblemCount > 0 { return Theme.warningColor }
+        if currentRouteInspection == nil { return Color.secondary }
+        return Theme.successColor
+    }
+
+    private var routeSummaryRow: some View {
+        CardRow(icon: routeSummaryIcon,
+                iconTint: routeSummaryTint,
+                title: routeSummaryTitle,
+                showsHover: false) {
+            HStack(spacing: 2) {
+                // 全都对得上时不给展开入口：一行「均已生效」已经把话说完了。
+                if routeProblemCount > 0 {
+                    Button(action: { isRoutesExpanded.toggle() }) {
+                        HStack(spacing: 4) {
+                            Text(isRoutesExpanded ? L.t("收起") : L.t("展开"))
+                                .font(.system(size: 11.5, weight: .medium))
+                            Image(systemName: isRoutesExpanded
+                                  ? Symbols.resolve("chevron.up", fallback: "chevron.up")
+                                  : Symbols.resolve("chevron.down", fallback: "chevron.down"))
+                                .font(.system(size: 8, weight: .semibold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Theme.warningColor.opacity(0.14))
+                        )
+                        .foregroundColor(Theme.warningColor)
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                }
+                IconButton(symbol: "arrow.triangle.2.circlepath",
+                           help: L.t("检查静态路由是否已生效"),
+                           tint: Theme.accent) {
+                    checkRoutes()
+                }
+            }
+        }
+    }
+
+    private func checkRoutes() {
+        // 每次发起就记一个号，结果回来对不上号就说明期间又发起了新的检查。
+        // 没有这个号的话，切换配置时两次检查会打架，最后贴出来的可能是上一份配置的结论。
+        routeCheckToken += 1
+        let token = routeCheckToken
+
+        guard let profile = currentProfile, !profile.routes.isEmpty else {
+            routeInspection = nil
+            inspectedProfileID = nil
+            isCheckingRoutes = false
+            return
+        }
+        isCheckingRoutes = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = RouteManager.inspectProfile(profile)
+            DispatchQueue.main.async {
+                guard token == routeCheckToken else { return }
+                isCheckingRoutes = false
+                routeInspection = result
+                inspectedProfileID = profile.id
+                // 问题都解决了就把明细收起来，免得停在一份没问题的清单上。
+                if !result.results.contains(where: { $0.status.isProblem }) {
+                    isRoutesExpanded = false
+                }
+            }
+        }
     }
 }
 

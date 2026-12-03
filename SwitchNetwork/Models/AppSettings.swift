@@ -35,6 +35,9 @@ struct AppSettings: Codable, Equatable {
     var trashRetentionDays: Int
     /// 已经问过「要不要把本机已有的配置导入 iCloud」。
     var didOfferICloudMigration: Bool
+    /// 每个接口最近一次显式应用的配置 ID（key 为 BSD 设备名如 "en0"，value 为 Profile UUID 字符串）。
+    /// 当同一接口下有多份配置同时满足 IP/DNS 条件（例如多份 DHCP 仅静态路由不同）时，用来区分当前生效的是哪一份。
+    var activeProfileIDs: [String: String]
 
     init(launchAtLogin: Bool = false,
          showInDock: Bool = false,
@@ -45,7 +48,8 @@ struct AppSettings: Codable, Equatable {
          reconcileOnLaunch: Bool = true,
          serviceOrder: [String] = [],
          trashRetentionDays: Int = 30,
-         didOfferICloudMigration: Bool = false) {
+         didOfferICloudMigration: Bool = false,
+         activeProfileIDs: [String: String] = [:]) {
         self.launchAtLogin = launchAtLogin
         self.showInDock = showInDock
         self.appearance = appearance
@@ -56,12 +60,13 @@ struct AppSettings: Codable, Equatable {
         self.serviceOrder = serviceOrder
         self.trashRetentionDays = trashRetentionDays
         self.didOfferICloudMigration = didOfferICloudMigration
+        self.activeProfileIDs = activeProfileIDs
     }
 
     private enum CodingKeys: String, CodingKey {
         case launchAtLogin, showInDock, appearance, language
         case autoApplyEnabled, debounceSeconds, reconcileOnLaunch, serviceOrder
-        case trashRetentionDays, didOfferICloudMigration
+        case trashRetentionDays, didOfferICloudMigration, activeProfileIDs
     }
 
     init(from decoder: Decoder) throws {
@@ -79,5 +84,6 @@ struct AppSettings: Codable, Equatable {
         let retention = container.value(.trashRetentionDays, default: 30)
         trashRetentionDays = min(max(retention, 1), 365)
         didOfferICloudMigration = container.value(.didOfferICloudMigration, default: false)
+        activeProfileIDs = container.value(.activeProfileIDs, default: [:])
     }
 }

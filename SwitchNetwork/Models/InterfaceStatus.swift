@@ -151,8 +151,9 @@ struct InterfaceStatus: Identifiable, Equatable {
         }
         switch profile.dnsMode {
         case .automatic:
-            // DNS 由系统获取，具体值不可预期，不做比对。
-            return true
+            // currentDNS 来自 networksetup -getdnsservers，只返回手工配置的 DNS；
+            // 清空后（自动获取）结果为空，如果当前还有手工 DNS 则不符合「自动获取」。
+            return currentDNS.isEmpty
         case .manual:
             let expected = Set(profile.dnsServers.filter { !$0.isEmpty })
             return expected == Set(currentDNS)

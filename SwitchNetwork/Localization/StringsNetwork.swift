@@ -20,6 +20,7 @@ let englishStringsNetwork: [String: String] = [
     "接口当前未连接，配置已写入，待接口连上后生效": "The interface is not connected. Configuration has been written and will take effect once the interface connects.",
     "IP 配置": "IP Configuration",
     "该配置没有静态路由": "This profile has no Static Routes.",
+    "撤销旧路由": "Remove Previous Route",
     "路由 %d": "Route %d",
     " / 网关 %@": " / Gateway %@",
     "已切换为 DHCP，IP / 掩码 / 网关由服务器下发": "Switched to DHCP; IP / Subnet Mask / Gateway are provided by the server.",

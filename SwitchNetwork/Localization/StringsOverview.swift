@@ -22,6 +22,10 @@ let englishStringsOverview: [String: String] = [
     "修改 IP 和路由需要 root 权限，装一次免密授权之后就不会再弹密码框": "Changing the IP and routes requires root. Install passwordless authorization once and you won't be prompted again",
     "尚未安装 sudo 免密授权": "Passwordless sudo Not Installed",
     "没有它的话，自动应用会因为权限不足而失败。装一次即可，之后开关机都不再需要密码。": "Without it, Auto Apply fails due to insufficient permissions. Install it once and you won't need a password again, even after restarting",
+    "%d 条静态路由，均已生效": "%d static routes, all in effect",
+    "%d 条静态路由，%d 条未生效": "%d static routes, %d not in effect",
+    "展开": "Show",
+    "收起": "Hide",
 
     // 自动化规则
     "只在接口「未连接 → 已连接」的那一刻触发，已经连着的接口不会被动改写": "Triggers only at the moment an interface goes from Not Connected to Connected; interfaces that are already connected are never rewritten",

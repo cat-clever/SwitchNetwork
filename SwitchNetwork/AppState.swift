@@ -418,6 +418,7 @@ final class AppState: ObservableObject {
         } else {
             profiles.append(updated)
         }
+        removeActiveProfileReferences(for: updated.id, keeping: updated.interfaceIdentifier)
         persistProfiles()
 
         if checkRoutesAfterSave {
@@ -438,6 +439,7 @@ final class AppState: ObservableObject {
         trash.insert(TrashedProfile(profile: target), at: 0)
         persistTrash()
         profiles.removeAll { $0.id == profileID }
+        removeActiveProfileReferences(for: profileID)
         persistProfiles()
         Log.shared.info(L.t("已删除「%@」，%d 天后彻底删除", target.name, settings.trashRetentionDays))
     }
@@ -551,18 +553,82 @@ final class AppState: ObservableObject {
         // 否则用户会以为开关没生效。
         guard enabled, settings.autoApplyEnabled, privilegeGranted else { return }
         guard let status = interfaceStatus(for: saved.interfaceIdentifier) else { return }
-        guard status.isConnected, !status.matches(saved) else { return }
+        guard status.isConnected, !isProfileEffective(saved, on: status) else { return }
         performApply(profile: saved, status: status, requireConnected: true)
     }
 
+    enum ActiveProfileSelection: Equatable {
+        case automatic
+        case profile(UUID)
+        case none
+    }
+
+    private static let restoredToSystemToken = "none"
+
     /// 哪个已保存的配置正在这个接口上生效。判定条件见 InterfaceStatus.matches(_:)：
-    /// 地址获取方式、IP/掩码/网关、DNS 都要对得上。
+    /// 地址获取方式、IP/掩码/网关、DNS 都要对得上；多份配置同时匹配时（例如多份 DHCP 仅路由不同），
+    /// 以该接口最近一次显式应用的配置为准。
     func currentProfile(for status: InterfaceStatus) -> Profile? {
-        let candidates = profiles(for: status.identifier)
-        for profile in candidates where status.matches(profile) {
-            return profile
+        return Self.resolveCurrentProfile(for: status,
+                                          in: profiles(for: status.identifier),
+                                          selection: activeProfileSelection(for: status.identifier))
+    }
+
+    /// 纯函数版本的当前配置解析逻辑，供 `currentProfile(for:)` 和单元测试共用。
+    static func resolveCurrentProfile(for status: InterfaceStatus,
+                                      in candidates: [Profile],
+                                      selection: ActiveProfileSelection) -> Profile? {
+        // 「交还系统」会把接口置为 DHCP + 自动 DNS；如果接口现在正好是这种状态，
+        // 说明还没另行应用其他配置，不能再自动回落去命中某份 DHCP 配置。
+        if selection == .none,
+           status.configurationMode == .dhcp,
+           status.currentDNS.isEmpty {
+            return nil
         }
-        return nil
+        let matched = candidates.filter { status.matches($0) }
+        guard !matched.isEmpty else { return nil }
+        if case .profile(let preferredID) = selection,
+           let preferred = matched.first(where: { $0.id == preferredID }) {
+            return preferred
+        }
+        return matched.first
+    }
+
+    /// 判断某份配置当前是否正在该接口上生效（既满足接口参数匹配，也是当前选中的那份配置）。
+    func isProfileEffective(_ profile: Profile, on status: InterfaceStatus) -> Bool {
+        guard status.matches(profile) else { return false }
+        return currentProfile(for: status)?.id == profile.id
+    }
+
+    private func activeProfileSelection(for interfaceIdentifier: String) -> ActiveProfileSelection {
+        guard let raw = settings.activeProfileIDs[interfaceIdentifier] else { return .automatic }
+        if raw == Self.restoredToSystemToken { return .none }
+        if let id = UUID(uuidString: raw) { return .profile(id) }
+        return .automatic
+    }
+
+    private func recordActiveProfile(_ id: UUID, for interfaceIdentifier: String) {
+        let value = id.uuidString
+        guard settings.activeProfileIDs[interfaceIdentifier] != value else { return }
+        settings.activeProfileIDs[interfaceIdentifier] = value
+    }
+
+    private func markRestoredToSystem(for interfaceIdentifier: String) {
+        guard settings.activeProfileIDs[interfaceIdentifier] != Self.restoredToSystemToken else { return }
+        settings.activeProfileIDs[interfaceIdentifier] = Self.restoredToSystemToken
+    }
+
+    private func removeActiveProfileReferences(for profileID: UUID, keeping interfaceIdentifier: String? = nil) {
+        let target = profileID.uuidString
+        var updated = settings.activeProfileIDs
+        var changed = false
+        for (iface, recorded) in settings.activeProfileIDs where recorded == target && iface != interfaceIdentifier {
+            updated.removeValue(forKey: iface)
+            changed = true
+        }
+        if changed {
+            settings.activeProfileIDs = updated
+        }
     }
 
     func interfaceStatus(for identifier: String) -> InterfaceStatus? {
@@ -614,7 +680,7 @@ final class AppState: ObservableObject {
             guard let target = autoProfile(for: status.identifier) else { continue }
             hasAutoProfile = true
             guard status.isConnected else { continue }
-            if !privilegeGranted || !status.matches(target) || needsServicePromotion(target) {
+            if !privilegeGranted || !isProfileEffective(target, on: status) || needsServicePromotion(target) {
                 needsAttention = true
             }
         }
@@ -668,6 +734,9 @@ final class AppState: ObservableObject {
             DispatchQueue.main.async {
                 self.activeApplyCount = max(0, self.activeApplyCount - 1)
                 self.lastReports[identifier] = report
+                if report.didApplyIP {
+                    self.markRestoredToSystem(for: identifier)
+                }
                 if report.hasFailure {
                     for message in report.failureMessages {
                         Log.shared.error(message)
@@ -676,6 +745,9 @@ final class AppState: ObservableObject {
                     Log.shared.success(report.summary)
                 }
                 self.monitor.refresh()
+                if !routes.isEmpty {
+                    self.routeTableChanged.send()
+                }
             }
         }
     }
@@ -1034,7 +1106,7 @@ final class AppState: ObservableObject {
         for status in interfaces where status.isConnected && status.isConfigurable {
             guard let target = autoProfile(for: status.identifier) else { continue }
             // IP/DNS/路由对上了、但勾了置顶而顺序没到位，也要再走一遍。
-            if status.matches(target) && !needsServicePromotion(target) {
+            if isProfileEffective(target, on: status) && !needsServicePromotion(target) {
                 Log.shared.info(L.t("接口 %@ 已符合自动配置 %@", status.identifier, target.name))
                 continue
             }
@@ -1049,14 +1121,44 @@ final class AppState: ObservableObject {
 
     // MARK: - 内部
 
+    /// 计算从 `previous` 切换到 `target` 时需要撤销的旧静态路由：
+    /// 仅返回 `previous` 独有的网段（按归一化网段 + 子网掩码比较，不比 UUID，避免克隆配置误删）。
+    static func staleRoutes(switchingFrom previous: Profile?, to target: Profile) -> [Route] {
+        guard let previous = previous, previous.id != target.id else { return [] }
+        var targetKeys = Set<String>()
+        for route in target.routes {
+            if let network = route.normalizedNetwork {
+                targetKeys.insert("\(network)/\(route.subnetMask)")
+            }
+        }
+        var seen = Set<String>()
+        var result: [Route] = []
+        for route in previous.routes {
+            guard let network = route.normalizedNetwork else { continue }
+            let key = "\(network)/\(route.subnetMask)"
+            if targetKeys.contains(key) { continue }
+            if seen.insert(key).inserted {
+                result.append(route)
+            }
+        }
+        return result
+    }
+
     private func performApply(profile: Profile, status: InterfaceStatus, requireConnected: Bool) {
+        let staleRoutes = Self.staleRoutes(switchingFrom: currentProfile(for: status), to: profile)
         activeApplyCount += 1
         Log.shared.info(L.t("开始应用 %@ → %@", profile.name, status.identifier))
         applyQueue.async {
-            let report = NetworkConfigurator.apply(profile, to: status, requireConnected: requireConnected)
+            let report = NetworkConfigurator.apply(profile,
+                                                   to: status,
+                                                   requireConnected: requireConnected,
+                                                   routesToRemove: staleRoutes)
             DispatchQueue.main.async {
                 self.activeApplyCount = max(0, self.activeApplyCount - 1)
                 self.lastReports[status.identifier] = report
+                if report.didApplyIP {
+                    self.recordActiveProfile(profile.id, for: status.identifier)
+                }
                 if report.hasFailure {
                     for message in report.failureMessages {
                         Log.shared.error(message)
@@ -1066,9 +1168,9 @@ final class AppState: ObservableObject {
                 }
                 // 让界面尽快反映写入后的真实配置
                 self.monitor.refresh()
-                // 这份配置带静态路由的话，路由表刚被改过，配置页的对照结论已经过期。
+                // 这份配置带静态路由（或撤销了上一份配置的旧路由），路由表刚被改过，配置页的对照结论已经过期。
                 // 失败时也发：多步写入可能只成功了一部分，表的状态照样和之前不同。
-                if !profile.routes.isEmpty {
+                if !profile.routes.isEmpty || !staleRoutes.isEmpty {
                     self.routeTableChanged.send()
                 }
                 // 刚置顶过，系统顺序已经变了，把它收成期望顺序，

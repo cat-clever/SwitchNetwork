@@ -42,6 +42,8 @@ struct ApplyReport {
     let profileName: String
     let interfaceIdentifier: String
     let steps: [ApplyStep]
+    /// 基础 IP 配置步骤是否真的写进了系统（校验失败、无服务、未连接跳过或权限不足时为 false）。
+    let didApplyIP: Bool
 
     var isRestore: Bool {
         return profileID == nil
@@ -85,16 +87,20 @@ enum NetworkConfigurator {
 
     /// - Parameter requireConnected: 自动应用时为 true，未连接直接跳过（需求文档要求）。
     ///   用户在主窗口手动点"应用"时传 false，允许先写好配置等接口连上再生效。
+    /// - Parameter routesToRemove: 切换配置时，上一份配置独有、不再需要的静态路由。
     static func apply(_ profile: Profile,
                       to status: InterfaceStatus,
-                      requireConnected: Bool) -> ApplyReport {
+                      requireConnected: Bool,
+                      routesToRemove: [Route] = []) -> ApplyReport {
         var steps: [ApplyStep] = []
+        var appliedIP = false
 
         func finish() -> ApplyReport {
             return ApplyReport(profileID: profile.id,
                                profileName: profile.name,
                                interfaceIdentifier: status.identifier,
-                               steps: steps)
+                               steps: steps,
+                               didApplyIP: appliedIP)
         }
 
         let errors = profile.validationErrors
@@ -134,6 +140,7 @@ enum NetworkConfigurator {
                 detail = try setDHCP(service: service)
             }
             steps.append(ApplyStep(title: L.t("IP 配置"), detail: detail, outcome: .success))
+            appliedIP = true
         } catch {
             steps.append(ApplyStep(title: L.t("IP 配置"), detail: error.localizedDescription, outcome: .failure))
             // IP 都没写进去，后面的 DNS 和路由没有意义
@@ -152,6 +159,22 @@ enum NetworkConfigurator {
             steps.append(ApplyStep(title: "DNS", detail: detail, outcome: .success))
         } catch {
             steps.append(ApplyStep(title: "DNS", detail: error.localizedDescription, outcome: .failure))
+        }
+
+        // 2.5 撤销上一份配置独有的静态路由（在写入新路由之前清理，仅当表里确实匹配旧配置时才删）
+        for route in routesToRemove {
+            let check = RouteManager.inspect(route)
+            guard check.status == .ok, let actual = check.actual else { continue }
+            do {
+                let removal = try RouteManager.delete(entry: actual)
+                if removal.removed {
+                    steps.append(ApplyStep(title: L.t("撤销旧路由"), detail: removal.message, outcome: .success))
+                }
+            } catch {
+                steps.append(ApplyStep(title: L.t("撤销旧路由"),
+                                       detail: L.t("%@ — %@", route.summary, error.localizedDescription),
+                                       outcome: .failure))
+            }
         }
 
         // 3. 静态路由
@@ -195,12 +218,14 @@ enum NetworkConfigurator {
     /// 先换 IP 的话中间那段时间会有流量被丢进黑洞。
     static func restoreToSystem(for status: InterfaceStatus, routes: [Route]) -> ApplyReport {
         var steps: [ApplyStep] = []
+        var appliedIP = false
 
         func finish() -> ApplyReport {
             return ApplyReport(profileID: nil,
                                profileName: L.t("不使用配置"),
                                interfaceIdentifier: status.identifier,
-                               steps: steps)
+                               steps: steps,
+                               didApplyIP: appliedIP)
         }
 
         guard let service = status.serviceName else {
@@ -249,6 +274,7 @@ enum NetworkConfigurator {
         do {
             let detail = try setDHCP(service: service)
             steps.append(ApplyStep(title: L.t("IP 配置"), detail: detail, outcome: .success))
+            appliedIP = true
         } catch {
             steps.append(ApplyStep(title: L.t("IP 配置"), detail: error.localizedDescription, outcome: .failure))
             // DHCP 都没切过去，DNS 维持现状至少还能用旧的解析器
