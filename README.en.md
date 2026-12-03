@@ -114,8 +114,8 @@ To build a dmg:
 The version number lives in exactly **one** file: `Config/SwitchNetwork.xcconfig`.
 
 ```
-MARKETING_VERSION = 0.0.3
-CURRENT_PROJECT_VERSION = 3
+MARKETING_VERSION = 0.0.4
+CURRENT_PROJECT_VERSION = 4
 SWITCHNETWORK_GITHUB_REPO = cat-clever/SwitchNetwork
 ```
 

@@ -114,8 +114,8 @@ xcodebuild -project SwitchNetwork.xcodeproj -scheme SwitchNetwork \
 版本号只在**一个文件**里改：`Config/SwitchNetwork.xcconfig`。
 
 ```
-MARKETING_VERSION = 0.0.3
-CURRENT_PROJECT_VERSION = 3
+MARKETING_VERSION = 0.0.4
+CURRENT_PROJECT_VERSION = 4
 SWITCHNETWORK_GITHUB_REPO = cat-clever/SwitchNetwork
 ```
 
