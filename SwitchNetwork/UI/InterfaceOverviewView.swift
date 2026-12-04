@@ -88,17 +88,22 @@ struct InterfaceCard: View {
         // 换成另一份配置后，之前那份的对照结论就不作数了。currentProfile 依赖接口状态，
         // 而 apply 之后 monitor.refresh() 是异步的，所以要等它真正变过来再重查，
         // 不能在按钮的 action 里当场查——那一刻读到的还是旧配置。
-        .onChange(of: currentProfileID) { _ in
+        // 注意 macOS 上 SwiftUI 的 .onChange 回调闭包捕获的还是变更前的视图值（旧 status），
+        // 必须直接用参数 newID 去 AppState 查新配置，不能再回去读旧的 self.currentProfile。
+        .onChange(of: currentProfileID) { newID in
             isRoutesExpanded = false
             routeInspection = nil
             inspectedProfileID = nil
-            checkRoutes()
+            let target = UUID(uuidString: newID).flatMap { state.profile(withID: $0) }
+            checkRoutes(for: target)
         }
         .onReceive(state.routeTableChanged) { _ in
             checkRoutes()
         }
         .onReceive(state.profileSaved) { identifier in
-            if currentProfileID == identifier.uuidString { checkRoutes() }
+            if latestCurrentProfile?.id == identifier {
+                checkRoutes(for: state.profile(withID: identifier))
+            }
         }
         .alert(isPresented: $isConfirmingRestore) {
             Alert(title: Text(L.t("不使用配置")),
@@ -239,6 +244,12 @@ struct InterfaceCard: View {
         return state.currentProfile(for: status)
     }
 
+    /// 供异步/通知回调读取的最新当前配置：先从 state 取最新接口快照，避免闭包包住旧的 `status`。
+    private var latestCurrentProfile: Profile? {
+        let liveStatus = state.interfaceStatus(for: status.identifier) ?? status
+        return state.currentProfile(for: liveStatus)
+    }
+
     private var currentProfileTitle: String {
         if let profile = currentProfile { return profile.name }
         if !status.isConnected { return L.t("接口未连接") }
@@ -365,12 +376,16 @@ struct InterfaceCard: View {
     }
 
     private func checkRoutes() {
+        checkRoutes(for: latestCurrentProfile)
+    }
+
+    private func checkRoutes(for target: Profile?) {
         // 每次发起就记一个号，结果回来对不上号就说明期间又发起了新的检查。
         // 没有这个号的话，切换配置时两次检查会打架，最后贴出来的可能是上一份配置的结论。
         routeCheckToken += 1
         let token = routeCheckToken
 
-        guard let profile = currentProfile, !profile.routes.isEmpty else {
+        guard let profile = target, !profile.routes.isEmpty else {
             routeInspection = nil
             inspectedProfileID = nil
             isCheckingRoutes = false

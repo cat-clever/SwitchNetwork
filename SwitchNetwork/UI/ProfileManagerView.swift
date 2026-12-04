@@ -177,7 +177,8 @@ private struct ProfileCard: View {
         .onReceive(state.routeTableChanged) { _ in
             // 用户在路由表页增删改之后，这里的对照结论可能已经过期了。
             // 不刷新的话会出现"路由表页刚删掉，配置页还说已生效"这种自相矛盾。
-            if !profile.routes.isEmpty { checkRoutes() }
+            let target = state.profile(withID: profile.id) ?? profile
+            if !target.routes.isEmpty { checkRoutes() }
         }
     }
 
@@ -375,14 +376,14 @@ private struct ProfileCard: View {
     }
 
     private func checkRoutes() {
-        if profile.routes.isEmpty {
+        let target = state.profile(withID: profile.id) ?? profile
+        if target.routes.isEmpty {
             // 路由被删光了，收起结论区，别留一份过期结果。
             inspection = nil
             return
         }
         guard !isCheckingRoutes else { return }
         isCheckingRoutes = true
-        let target = profile
         DispatchQueue.global(qos: .userInitiated).async {
             let result = RouteManager.inspectProfile(target)
             DispatchQueue.main.async {
